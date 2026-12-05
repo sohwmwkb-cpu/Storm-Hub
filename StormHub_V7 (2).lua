@@ -64,6 +64,30 @@ local Cfg = {
 	CamFOV = false,
 	CamFOVValue = 90,
 	AntiAFK = true,
+
+	AimMode = "Camera",
+	Priority = "Cross",
+	AimDist = 1500,
+	Pred = 0,
+	NPCAim = false,
+	Trigger = false,
+	TriggerDelay = 60,
+
+	ESPBox = false,
+	ESPTracer = false,
+	ESPTeam = false,
+	NPCESP = false,
+
+	SpeedMode = "Walk",
+	Bhop = false,
+	ClickTP = false,
+	Spectate = false,
+
+	NoFog = false,
+	TimeLock = false,
+	TimeValue = 14,
+	Xray = false,
+	Zoom = false,
 }
 
 --==================================================
@@ -89,7 +113,7 @@ local function MarkDirty()
 end
 
 -- النص الأصلي (العربي) مقسّم إلى مجموعات. كل لغة لازم تتبع نفس الترتيب والعدد.
-local GroupSizes = {6,13,12,4,10,6,8,5,4,6,4}
+local GroupSizes = {6,13,12,4,10,6,8,5,4,6,4,39}
 
 local SRC = {
 	{"التصويب","الرؤية","اللاعب","العالم","الإعدادات","المعلومات"},
@@ -103,6 +127,7 @@ local SRC = {
 	{"إغلاق Storm Hub؟","سيتم إيقاف كل الميزات","إغلاق","إلغاء"},
 	{"تهيئة النظام","فحص البيئة","تحميل الوحدات","بناء الواجهة","ربط الأحداث","جاهز"},
 	{"RightShift لإخفاء وإظهار الواجهة","اسحب الهيدر لتحريك النافذة","زر — يحوّل الواجهة إلى أيقونة عائمة","الطيران: Space للأعلى و Ctrl للأسفل"},
+	{"ميزات متقدمة","الإطلاق التلقائي (Trigger)","تأخير الإطلاق","استهداف الشخصيات الآلية (NPC)","توقّع حركة الهدف","أقصى مسافة للتصويب","طريقة التصويب","الكاميرا","الماوس","أولوية الهدف","الأقرب للمؤشر","الأقرب مسافة","الأقل صحة","صناديق الكشف (Box)","خطوط الكشف (Tracers)","كشف الشخصيات الآلية (NPC)","ألوان الفرق","التنقل","طريقة السرعة","عادية","انتقال","قفز تلقائي (Bhop)","انتقال بالنقر (Ctrl + كليك)","حفظ الموقع","الانتقال للموقع المحفوظ","اللاعبين","انتقال لأقرب لاعب","انتقال للاعب التالي","مراقبة أقرب لاعب","الأداء والبيئة","إزالة الضباب","تثبيت الوقت","الوقت","كشف الجدران (X-Ray)","فتح حدود الكاميرا","تخفيف الجرافيكس (FPS)","السيرفر","تغيير السيرفر","نسخ JobId"},
 }
 
 local SrcIndex = {}
@@ -116,7 +141,7 @@ local Langs = {}
 
 local function AddLang(Code, G)
 	for I,Size in ipairs(GroupSizes) do
-		if not G[I] or #G[I] ~= Size then
+		if G[I] and #G[I] ~= Size then
 			warn("Storm Hub: language '" .. Code .. "' group " .. I .. " size mismatch")
 		end
 	end
@@ -142,6 +167,7 @@ AddLang("en", {
 	{"Close Storm Hub?","All features will be turned off","Close","Cancel"},
 	{"Initializing","Scanning environment","Loading modules","Building interface","Binding events","Ready"},
 	{"Press RightShift to hide or show the menu","Drag the header to move the window","The — button turns the menu into a floating icon","Fly: Space goes up, Ctrl goes down"},
+	{"Advanced","Auto Fire (Trigger)","Fire Delay","Target NPCs","Target Prediction","Max Aim Distance","Aim Method","Camera","Mouse","Target Priority","Closest to Cursor","Closest Distance","Lowest Health","ESP Boxes","ESP Tracers","ESP NPCs","Team Colors","Movement","Speed Method","Normal","Teleport","Auto Bunny Hop","Click Teleport (Ctrl + Click)","Save Position","Teleport to Saved Position","Players","Teleport to Nearest Player","Teleport to Next Player","Spectate Nearest Player","Performance & Environment","Remove Fog","Lock Time","Time of Day","X-Ray (See Through Walls)","Unlock Camera Zoom","Boost FPS (Lower Graphics)","Server","Server Hop","Copy JobId"},
 })
 
 AddLang("es", {
@@ -317,7 +343,13 @@ local function Tr(S)
 	if not Idx or CurLang == "ar" then return S end
 	local T = Langs[CurLang]
 	local Grp = T and T[Idx[1]]
-	return (Grp and Grp[Idx[2]]) or S
+	local R = Grp and Grp[Idx[2]]
+	if not R then
+		local E = Langs.en
+		local EG = E and E[Idx[1]]
+		R = EG and EG[Idx[2]]
+	end
+	return R or S
 end
 
 local Conns = {}
@@ -562,14 +594,27 @@ do
 	end
 end
 
--- تنظيف أي نسخة قديمة
+-- اختيار مكان الواجهة (gethui / CoreGui لو متاح، وإلا PlayerGui)
+local GuiRoot = PlayerGui
 do
-	local Old = PlayerGui:FindFirstChild("StormHub")
-	if Old then Old:Destroy() end
-	pcall(function()
-		RunService:UnbindFromRenderStep("StormHub_Aim")
+	local Ok, Root = pcall(function()
+		local H = (typeof(gethui) == "function" and gethui()) or game:GetService("CoreGui")
+		local Test = Instance.new("Folder")
+		Test.Parent = H
+		Test:Destroy()
+		return H
 	end)
+	if Ok and Root then GuiRoot = Root end
 end
+
+-- تنظيف أي نسخة قديمة
+for _,R in ipairs({PlayerGui, GuiRoot}) do
+	local Old = R:FindFirstChild("StormHub")
+	if Old then Old:Destroy() end
+end
+pcall(function()
+	RunService:UnbindFromRenderStep("StormHub_Aim")
+end)
 
 local Gui = New("ScreenGui", {
 	Name = "StormHub",
@@ -577,15 +622,50 @@ local Gui = New("ScreenGui", {
 	IgnoreGuiInset = true,
 	DisplayOrder = 999,
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-}, PlayerGui)
+}, GuiRoot)
 
 --==================================================
 -- رموز مرسومة بالكود (بدون رفع صور)
 --==================================================
 
--- رمز الإشعاع (يطابق الصورة): ثلاث شفرات + حلقة خارجية + حلقة مركزية
-local function BuildRadiation(Parent, Size, Step, Pos, GroupT, Z)
-	local G = New("CanvasGroup", {
+-- شفرة مدببة مرسومة بشرائح (من R0 إلى R1) بدءاً من نقطة (Cx,Cy)
+local function Blade(G, Cx, Cy, Ang, R0, R1, W, Pow, Col, N, Tr)
+	local A = math.rad(Ang)
+	local Dx, Dy = math.cos(A), math.sin(A)
+	local Len = R1 - R0
+	local Dr = Len / N
+	for I = 1, N do
+		local T = (I - .5) / N
+		local R = R0 + T * Len
+		local Wd = math.max(.8, W * (1 - T) ^ Pow)
+		New("Frame", {
+			AnchorPoint = Vector2.new(.5,.5),
+			Position = UDim2.fromOffset(Cx + Dx * R, Cy + Dy * R),
+			Size = UDim2.fromOffset(Dr * 1.25 + 1, Wd),
+			Rotation = Ang,
+			BackgroundColor3 = Col,
+			BackgroundTransparency = Tr or 0,
+			BorderSizePixel = 0,
+		}, G)
+	end
+end
+
+local function Disc(G, X, Y, R, Fill, Edge, Th)
+	local P = {
+		AnchorPoint = Vector2.new(.5,.5),
+		Position = UDim2.fromOffset(X, Y),
+		Size = UDim2.fromOffset(R * 2, R * 2),
+		BorderSizePixel = 0,
+	}
+	if Fill then P.BackgroundColor3 = Fill else P.BackgroundTransparency = 1 end
+	local F = New("Frame", P, G)
+	Corner(F, "full")
+	if Edge then Stroke(F, Edge, math.max(1, Th), 0) end
+	return F
+end
+
+local function NewGroup(Parent, Size, Pos, GroupT, Z)
+	return New("CanvasGroup", {
 		AnchorPoint = Vector2.new(.5,.5),
 		Position = Pos,
 		Size = UDim2.fromOffset(Size, Size),
@@ -593,42 +673,69 @@ local function BuildRadiation(Parent, Size, Step, Pos, GroupT, Z)
 		GroupTransparency = GroupT or 0,
 		ZIndex = Z or 1,
 	}, Parent)
+end
 
+-- الشعار الأول: نجمة بثمانية أطراف + حلقات + صليب (الواجهة الرئيسية)
+local function BuildEmblem1(Parent, Size, Detail, Pos, GroupT, Z)
+	local G = NewGroup(Parent, Size, Pos, GroupT, Z)
 	local C = Size / 2
-	local R0, R1 = Size * .095, Size * .392
-	local Len, Mid = R1 - R0, (R0 + R1) / 2
-	local Thick = math.max(1.5, R1 * math.rad(Step) * 1.25 + .5)
-	local Count = math.max(1, math.floor(60 / Step))
+	local N = (Detail == 1) and 12 or 6
+	local Core = Color3.fromRGB(16,6,9)
 
-	for _,Center in ipairs({-90, 30, 150}) do
-		for I = 0, Count do
-			local A = math.rad(Center - 30 + I * (60 / Count))
-			local Dx, Dy = math.cos(A), math.sin(A)
-			local Off = 0
-			if I == 0 then Off = Thick / 2 elseif I == Count then Off = -Thick / 2 end
-			New("Frame", {
-				AnchorPoint = Vector2.new(.5,.5),
-				Position = UDim2.fromOffset(C + Dx * Mid - Dy * Off, C + Dy * Mid + Dx * Off),
-				Size = UDim2.fromOffset(Len, Thick),
-				Rotation = math.deg(A),
-				BackgroundColor3 = ACCENT,
-				BorderSizePixel = 0,
-			}, G)
+	for I = 0, 7 do
+		local Ang = -90 + I * 45
+		local Big = (I % 2 == 0)
+		local R1 = Size * (Big and .45 or .395)
+		local W = Size * (Big and .15 or .125)
+		Blade(G, C, C, Ang, Size * .17, R1, W, 1.15, ACCENT_DARK, N)
+		Blade(G, C, C, Ang, Size * .17, R1 - Size * .012, W * .78, 1.15, ACCENT, N)
+		if Detail == 1 then
+			Blade(G, C, C, Ang, Size * .19, R1 - Size * .05, W * .4, 1.15, Core, N)
 		end
 	end
 
-	local function Ring(RInner, RThick)
-		local F = New("Frame", {
-			AnchorPoint = Vector2.new(.5,.5),
-			Position = UDim2.fromOffset(C, C),
-			Size = UDim2.fromOffset(RInner * 2, RInner * 2),
-			BackgroundTransparency = 1,
-		}, G)
-		Corner(F, "full")
-		Stroke(F, ACCENT, math.max(1, RThick), 0)
+	Disc(G, C, C, Size * .2, Core, ACCENT, Size * .022)
+	Disc(G, C, C, Size * .15, Core, ACCENT, Size * .014)
+
+	if Detail == 1 then
+		for _,Ang in ipairs({0, 90, 180, 270}) do
+			local A = math.rad(Ang)
+			Blade(G, C, C, Ang, Size * .025, Size * .125, Size * .03, .8, ACCENT, 5)
+			Disc(G, C + math.cos(A) * Size * .2, C + math.sin(A) * Size * .2, Size * .04, ACCENT_DARK, ACCENT, Size * .01)
+		end
+		Disc(G, C, C, Size * .03, Core, ACCENT, Size * .01)
 	end
-	Ring(Size * .384, Size * .016)
-	Ring(Size * .0755, Size * .0335)
+
+	return G
+end
+
+-- الشعار الثاني: نجمة حمراء بأربع رماح + أربع شفرات بيضاء متوهجة (زر الاختصار)
+local function BuildEmblem2(Parent, Size, Pos, GroupT, Z)
+	local G = NewGroup(Parent, Size, Pos, GroupT, Z)
+	local C = Size / 2
+	local White = Color3.new(1,1,1)
+
+	for _,D in ipairs({-135, -45, 45, 135}) do
+		local A = math.rad(D)
+		local Cx, Cy = C + math.cos(A) * Size * .30, C + math.sin(A) * Size * .30
+		for _,Sp in ipairs({{D + 90, .2}, {D, .13}}) do
+			for _,Flip in ipairs({0, 180}) do
+				Blade(G, Cx, Cy, Sp[1] + Flip, 0, Size * Sp[2], Size * .075, 1.4, White, 8, .8)
+				Blade(G, Cx, Cy, Sp[1] + Flip, 0, Size * Sp[2], Size * .032, 1.4, White, 8, 0)
+			end
+		end
+	end
+
+	for I = 0, 3 do
+		Blade(G, C, C, -90 + I * 90, Size * .08, Size * .47, Size * .075, 2, ACCENT, 16)
+	end
+
+	for _,D in ipairs({-135, -45, 45, 135}) do
+		Blade(G, C, C, D - 8, Size * .09, Size * .27, Size * .03, 1.2, ACCENT, 8)
+		Blade(G, C, C, D + 8, Size * .09, Size * .27, Size * .03, 1.2, ACCENT, 8)
+	end
+
+	Disc(G, C, C, Size * .115, Color3.new(0,0,0), ACCENT, Size * .014)
 
 	return G
 end
@@ -682,389 +789,789 @@ local function BuildStar(Parent, Size, Thick)
 end
 
 --==================================================
--- شاشة التحميل (نسخة محسّنة)
+-- شاشة التحميل (ختم العاصفة)
 --==================================================
 
 do
 	local Running = true
+	local V0 = Camera.ViewportSize
+	local T0 = os.clock()
+	local CODE = Enum.Font.Code
+	local WHITE = Color3.new(1,1,1)
+	local BLACK = Color3.new(0,0,0)
 
+	-- مقياس المشهد + موضع مركز الختم بالنسبة لمنتصف الشاشة
+	local S0 = math.clamp(math.min(V0.X / 480, V0.Y / 640), .45, 1.3)
+	local SigOffY = -50 * S0
+
+	--==================================================
+	-- الخلفية
+	--==================================================
 	local Loading = New("Frame", {
 		Name = "Loading",
 		Size = UDim2.fromScale(1,1),
-		BackgroundColor3 = Color3.fromRGB(8,2,4),
+		BackgroundColor3 = Color3.fromRGB(4,1,3),
 		BorderSizePixel = 0,
 		ClipsDescendants = true,
 		ZIndex = 1,
 	}, Gui)
-
 	New("UIGradient", {
-		Color = ColorSequence.new(Color3.fromRGB(6,2,3), Color3.fromRGB(52,6,16)),
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(1,0,1)),
+			ColorSequenceKeypoint.new(.55, Color3.fromRGB(14,2,7)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(34,3,11)),
+		}),
 		Rotation = 90,
 	}, Loading)
 
-	-- جمر صاعد
-	local Embers = New("Frame", {
-		Size = UDim2.fromScale(1,1),
-		BackgroundTransparency = 1,
-		ClipsDescendants = true,
-		ZIndex = 1,
-	}, Loading)
-
-	local function Ember()
-		local S = math.random(2,5)
-		local X = math.random()
-		local E = New("Frame", {
-			AnchorPoint = Vector2.new(.5,.5),
-			Size = UDim2.fromOffset(S,S),
-			Position = UDim2.new(X,0,1.03,0),
-			BackgroundColor3 = ACCENT,
-			BackgroundTransparency = .15,
-			BorderSizePixel = 0,
-			ZIndex = 1,
-		}, Embers)
-		Corner(E, "full")
-		local T = math.random(30,55)/10
-		Tween(E, T, {
-			Position = UDim2.new(math.clamp(X + math.random(-10,10)/100, .01, .99), 0, -.05, 0),
-			BackgroundTransparency = 1,
-		}, Enum.EasingStyle.Linear)
-		Debris:AddItem(E, T + .1)
-	end
-
-	-- شعاع مسح
-	local Band = New("Frame", {
-		Size = UDim2.new(1,0,0,110),
-		Position = UDim2.new(0,0,0,-110),
-		BackgroundColor3 = ACCENT,
+	-- توهج الأفق من الأسفل
+	local Horizon = New("Frame", {
+		AnchorPoint = Vector2.new(0,1),
+		Position = UDim2.fromScale(0,1),
+		Size = UDim2.fromScale(1,.55),
+		BackgroundColor3 = ACCENT_DARK,
 		BorderSizePixel = 0,
 		ZIndex = 2,
 	}, Loading)
 	New("UIGradient", {
 		Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0,1),
-			NumberSequenceKeypoint.new(.5,.9),
-			NumberSequenceKeypoint.new(1,1),
+			NumberSequenceKeypoint.new(0, 1),
+			NumberSequenceKeypoint.new(.7, .82),
+			NumberSequenceKeypoint.new(1, .45),
 		}),
 		Rotation = 90,
-	}, Band)
+	}, Horizon)
 
-	-- أقواس HUD
-	local function Bracket(AX, AY)
-		local PX = AX == 0 and 22 or -22
-		local PY = AY == 0 and 22 or -22
-		for _,Size in ipairs({UDim2.fromOffset(38,2), UDim2.fromOffset(2,38)}) do
-			local F = New("Frame", {
-				AnchorPoint = Vector2.new(AX,AY),
-				Position = UDim2.new(AX,PX,AY,PY),
-				Size = Size,
-				BackgroundColor3 = ACCENT,
+	-- نقطة مركز التوهج والأشعة (مطابقة لمركز الختم)
+	local CorePos = UDim2.new(.5, 0, .5, SigOffY)
+
+	-- توهج مركزي ناعم
+	local GlowRoot = New("Frame", {
+		AnchorPoint = Vector2.new(.5,.5),
+		Position = CorePos,
+		Size = UDim2.fromOffset(0,0),
+		BackgroundTransparency = 1,
+		ZIndex = 2,
+	}, Loading)
+	local GlowScale = New("UIScale", {Scale = S0}, GlowRoot)
+	for I = 1, 14 do
+		local R = 330 - I * 18
+		local C = New("Frame", {
+			AnchorPoint = Vector2.new(.5,.5),
+			Size = UDim2.fromOffset(R * 2, R * 2),
+			BackgroundColor3 = ACCENT,
+			BackgroundTransparency = .992 - I * .0045,
+			BorderSizePixel = 0,
+			ZIndex = 2,
+		}, GlowRoot)
+		Corner(C, "full")
+	end
+
+	-- أشعة ضوء كبيرة تدور ببطء (حجمية)
+	local Rays = New("CanvasGroup", {
+		AnchorPoint = Vector2.new(.5,.5),
+		Position = CorePos,
+		Size = UDim2.fromOffset(1200, 1200),
+		BackgroundTransparency = 1,
+		GroupTransparency = .88,
+		ZIndex = 3,
+	}, Loading)
+	New("UIScale", {Scale = math.max(S0, math.max(V0.X, V0.Y) / 1500)}, Rays)
+	for I = 1, 16 do
+		local Ang = (I - 1) * (360 / 16) + math.random() * 6
+		local A = math.rad(Ang)
+		local L = 420 + math.random() * 170
+		local W = 34 + math.random() * 46
+		for Layer = 1, 2 do
+			local Wd = (Layer == 1) and W or W * .22
+			local Ray = New("Frame", {
+				AnchorPoint = Vector2.new(.5,.5),
+				Position = UDim2.fromOffset(600 + math.cos(A) * (L / 2 + 40), 600 + math.sin(A) * (L / 2 + 40)),
+				Size = UDim2.fromOffset(L, Wd),
+				Rotation = Ang,
+				BackgroundColor3 = (Layer == 1) and ACCENT or ACCENT_SOFT,
 				BorderSizePixel = 0,
-				ZIndex = 3,
-			}, Loading)
-			Stroke(F, ACCENT, 3, .6)
-			Pulse(F, {BackgroundTransparency = .6}, {BackgroundTransparency = 0}, .9, function() return Running end)
+			}, Rays)
+			New("UIGradient", {
+				Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, .1),
+					NumberSequenceKeypoint.new(1, 1),
+				}),
+			}, Ray)
+			Corner(Ray, "full")
 		end
 	end
-	Bracket(0,0) Bracket(1,0) Bracket(0,1) Bracket(1,1)
+
+	-- دوائر بوكيه ضبابية تطفو
+	for _ = 1, 11 do
+		local Sz = math.random(26, 90)
+		local F = New("Frame", {
+			AnchorPoint = Vector2.new(.5,.5),
+			Position = UDim2.fromScale(math.random(), math.random()),
+			Size = UDim2.fromOffset(Sz, Sz),
+			BackgroundColor3 = (math.random() < .3) and ACCENT_SOFT or ACCENT,
+			BackgroundTransparency = .94 + math.random() * .04,
+			BorderSizePixel = 0,
+			ZIndex = 3,
+		}, Loading)
+		Corner(F, "full")
+		task.spawn(function()
+			while Running do
+				local T = math.random(60, 110) / 10
+				Tween(F, T, {Position = UDim2.fromScale(math.random(), math.random())}, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+				task.wait(T)
+			end
+		end)
+	end
+
+	-- هالة سوداء على الأطراف (فينييت)
+	local function Vig(AX, AY, W, H, Rot)
+		local F = New("Frame", {
+			AnchorPoint = Vector2.new(AX, AY),
+			Position = UDim2.fromScale(AX, AY),
+			Size = UDim2.fromScale(W, H),
+			BackgroundColor3 = BLACK,
+			BorderSizePixel = 0,
+			ZIndex = 4,
+		}, Loading)
+		New("UIGradient", {
+			Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, .05),
+				NumberSequenceKeypoint.new(1, 1),
+			}),
+			Rotation = Rot,
+		}, F)
+	end
+	Vig(0, 0, 1, .26, 90)
+	Vig(0, 1, 1, .26, -90)
+	Vig(0, 0, .18, 1, 0)
+	Vig(1, 0, .18, 1, 180)
+
+	-- شرارات تصعد بحركة متموجة
+	local Parts = {}
+	local function SpawnEmber()
+		if #Parts > 70 then return end
+		local S = math.random(2, 4)
+		local F = New("Frame", {
+			AnchorPoint = Vector2.new(.5,.5),
+			Size = UDim2.fromOffset(S, S),
+			BackgroundColor3 = (math.random() < .3) and ACCENT_SOFT or ACCENT,
+			BorderSizePixel = 0,
+			ZIndex = 4,
+		}, Loading)
+		Corner(F, "full")
+		Stroke(F, ACCENT, 4, .6)
+		Parts[#Parts + 1] = {
+			F = F, X = math.random() * V0.X, Y = V0.Y + 10,
+			Sp = math.random(30, 90), Amp = math.random(8, 26),
+			Fq = math.random(8, 20) / 10, Ph = math.random() * 6.28,
+			Life = 0, Max = math.random(50, 90) / 10,
+		}
+	end
+
+	--==================================================
+	-- الإطار الزخرفي + نصوص الزوايا
+	--==================================================
+	local function Rule(AY, Off)
+		local L = New("Frame", {
+			AnchorPoint = Vector2.new(.5, 0),
+			Position = UDim2.new(.5, 0, AY, Off),
+			Size = UDim2.new(0, 0, 0, 1),
+			BackgroundColor3 = ACCENT,
+			BorderSizePixel = 0,
+			ZIndex = 9,
+		}, Loading)
+		New("UIGradient", {
+			Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 1),
+				NumberSequenceKeypoint.new(.5, .1),
+				NumberSequenceKeypoint.new(1, 1),
+			}),
+		}, L)
+		Tween(L, 1.6, {Size = UDim2.new(.9, 0, 0, 1)}, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+		local D = New("Frame", {
+			AnchorPoint = Vector2.new(.5,.5),
+			Position = UDim2.new(.5, 0, AY, Off),
+			Size = UDim2.fromOffset(7, 7),
+			Rotation = 45,
+			BackgroundColor3 = ACCENT,
+			BorderSizePixel = 0,
+			ZIndex = 9,
+		}, Loading)
+		Stroke(D, ACCENT, 5, .6)
+	end
+	Rule(0, 22)
+	Rule(1, -22)
+
+	New("TextLabel", {
+		Position = UDim2.fromOffset(26, 34),
+		Size = UDim2.fromOffset(220, 14),
+		BackgroundTransparency = 1,
+		Text = "STORM HUB  •  V7",
+		TextColor3 = MUTED,
+		TextTransparency = .2,
+		TextSize = 10,
+		Font = CODE,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 9,
+	}, Loading)
+	New("TextLabel", {
+		AnchorPoint = Vector2.new(1,0),
+		Position = UDim2.new(1, -26, 0, 34),
+		Size = UDim2.fromOffset(220, 14),
+		BackgroundTransparency = 1,
+		Text = "SJJ_ATRpzx",
+		TextColor3 = ACCENT_SOFT,
+		TextTransparency = .15,
+		TextSize = 10,
+		Font = CODE,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		ZIndex = 9,
+	}, Loading)
+	local Tip = New("TextLabel", {
+		AnchorPoint = Vector2.new(.5,1),
+		Position = UDim2.new(.5, 0, 1, -34),
+		Size = UDim2.new(.9, 0, 0, 16),
+		BackgroundTransparency = 1,
+		Text = "",
+		TextColor3 = MUTED,
+		TextTransparency = .3,
+		TextSize = 11,
+		Font = FONT,
+		ZIndex = 9,
+	}, Loading)
+
+	--==================================================
+	-- البرق
+	--==================================================
+	local BoltLayer = New("Frame", {
+		Size = UDim2.fromScale(1,1),
+		BackgroundTransparency = 1,
+		ZIndex = 6,
+	}, Loading)
 
 	local Flash = New("Frame", {
 		Size = UDim2.fromScale(1,1),
-		BackgroundColor3 = ACCENT,
+		BackgroundColor3 = ACCENT_SOFT,
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
-		ZIndex = 4,
+		ZIndex = 8,
 	}, Loading)
 
-	-- المركز
+	local function ALine(X1, Y1, X2, Y2, Th, Color)
+		local DX, DY = X2 - X1, Y2 - Y1
+		return New("Frame", {
+			AnchorPoint = Vector2.new(.5,.5),
+			Position = UDim2.fromOffset((X1 + X2) / 2, (Y1 + Y2) / 2),
+			Size = UDim2.fromOffset(math.sqrt(DX * DX + DY * DY) + Th * .5, Th),
+			Rotation = math.deg(math.atan2(DY, DX)),
+			BackgroundColor3 = Color,
+			BorderSizePixel = 0,
+			ZIndex = 6,
+		}, BoltLayer)
+	end
+
+	local Bursting = false
+	local RaysPulse = 0
+
+	local function Bolt(Big)
+		local SX = V0.X * (.18 + math.random() * .64)
+		local EX = SX + (math.random() - .5) * 180
+		local EY = V0.Y * (Big and .5 or (.28 + math.random() * .22))
+		local N = Big and 15 or 10
+		local Pts = {{SX, -10}}
+		for I = 1, N - 1 do
+			local T = I / N
+			Pts[#Pts + 1] = {
+				SX + (EX - SX) * T + (math.random() - .5) * 74 * (1 - T * .45),
+				(EY + 10) * T - 10,
+			}
+		end
+		Pts[#Pts + 1] = {EX, EY}
+
+		local Made = {}
+		local function Draw(A, B, Th)
+			local F = ALine(A[1], A[2], B[1], B[2], Th, WHITE)
+			local S = Stroke(F, ACCENT_SOFT, Th * 4, .5)
+			Made[#Made + 1] = {F, S}
+		end
+		for I = 1, #Pts - 1 do
+			Draw(Pts[I], Pts[I + 1], Big and 3 or 2)
+		end
+
+		-- فرع جانبي
+		local Mid = math.random(3, #Pts - 3)
+		local Last = Pts[Mid]
+		for I = 1, 4 do
+			local Nx = {Last[1] + (math.random() - .35) * 70 * (math.random() < .5 and 1 or -1), Last[2] + 36 + math.random() * 22}
+			Draw(Last, Nx, 1.4)
+			Last = Nx
+		end
+
+		for _,P in ipairs(Made) do
+			Tween(P[1], .45, {BackgroundTransparency = 1})
+			Tween(P[2], .45, {Transparency = 1, Thickness = .5})
+			Debris:AddItem(P[1], .5)
+		end
+
+		Flash.BackgroundTransparency = Big and .6 or .86
+		Tween(Flash, Big and .7 or .45, {BackgroundTransparency = 1})
+		RaysPulse = Big and 1 or .55
+	end
+
+	--==================================================
+	-- المركز والختم
+	--==================================================
 	local Center = New("Frame", {
 		AnchorPoint = Vector2.new(.5,.5),
 		Position = UDim2.fromScale(.5,.5),
-		Size = UDim2.fromOffset(360,320),
+		Size = UDim2.fromOffset(440, 610),
 		BackgroundTransparency = 1,
 		ZIndex = 5,
 	}, Loading)
+	New("UIScale", {Scale = S0}, Center)
 
-	local CenterScale = New("UIScale", {Scale = 1}, Center)
-	do
-		local V = Camera.ViewportSize
-		CenterScale.Scale = math.clamp(math.min(V.X/400, V.Y/380), .5, 1.25)
+	local function Shake()
+		task.spawn(function()
+			for _ = 1, 5 do
+				Center.Position = UDim2.new(.5, math.random(-4, 4), .5, math.random(-3, 3))
+				task.wait(.03)
+			end
+			Center.Position = UDim2.fromScale(.5, .5)
+		end)
 	end
 
-	-- الشعار
-	local EmblemBox = New("Frame", {
+	local SigRoot = New("Frame", {
 		AnchorPoint = Vector2.new(.5,.5),
-		Position = UDim2.fromOffset(180,90),
-		Size = UDim2.fromOffset(160,160),
+		Position = UDim2.fromOffset(220, 255),
+		Size = UDim2.fromOffset(0, 0),
 		BackgroundTransparency = 1,
 		ZIndex = 5,
 	}, Center)
-	local BurstScale = New("UIScale", {Scale = 0}, EmblemBox)
-	Tween(BurstScale, .7, {Scale = 1}, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+	local SigScale = New("UIScale", {Scale = .01}, SigRoot)
+	Tween(SigScale, 1.6, {Scale = 1}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 
-	for I,Info in ipairs({{250,.93},{200,.87}}) do
-		local H = New("Frame", {
+	local function Group(Size)
+		return New("Frame", {
+			AnchorPoint = Vector2.new(.5,.5),
+			Size = UDim2.fromOffset(Size, Size),
+			BackgroundTransparency = 1,
+			ZIndex = 5,
+		}, SigRoot)
+	end
+
+	local function RLine(Parent, X1, Y1, X2, Y2, Th, Color, Trans)
+		local DX, DY = X2 - X1, Y2 - Y1
+		return New("Frame", {
+			AnchorPoint = Vector2.new(.5,.5),
+			Position = UDim2.new(.5, (X1 + X2) / 2, .5, (Y1 + Y2) / 2),
+			Size = UDim2.fromOffset(math.sqrt(DX * DX + DY * DY) + Th * .5, Th),
+			Rotation = math.deg(math.atan2(DY, DX)),
+			BackgroundColor3 = Color,
+			BackgroundTransparency = Trans or 0,
+			BorderSizePixel = 0,
+			ZIndex = 5,
+		}, Parent)
+	end
+
+	local function Ring(Parent, R, Th, Color, Trans)
+		local F = New("Frame", {
 			AnchorPoint = Vector2.new(.5,.5),
 			Position = UDim2.fromScale(.5,.5),
-			Size = UDim2.fromOffset(Info[1], Info[1]),
-			BackgroundColor3 = ACCENT,
-			BackgroundTransparency = Info[2],
-			BorderSizePixel = 0,
-			ZIndex = 4,
-		}, EmblemBox)
-		Corner(H, "full")
-		Pulse(H, {BackgroundTransparency = Info[2] + .06}, {BackgroundTransparency = Info[2]}, .7 + I*.25, function() return Running end)
+			Size = UDim2.fromOffset(R * 2, R * 2),
+			BackgroundTransparency = 1,
+			ZIndex = 5,
+		}, Parent)
+		Corner(F, "full")
+		local S = Stroke(F, Color, Th, Trans)
+		return F, S
 	end
 
-	-- حلقة خافتة ثابتة
-	local Track = New("Frame", {
-		AnchorPoint = Vector2.new(.5,.5),
-		Position = UDim2.fromScale(.5,.5),
-		Size = UDim2.fromOffset(148,148),
-		BackgroundTransparency = 1,
-		ZIndex = 5,
-	}, EmblemBox)
-	Corner(Track, "full")
-	Stroke(Track, ACCENT, 1.5, .75)
-
-	-- حلقة قوس تدور
-	local ArcRing = New("Frame", {
-		AnchorPoint = Vector2.new(.5,.5),
-		Position = UDim2.fromScale(.5,.5),
-		Size = UDim2.fromOffset(122,122),
-		BackgroundTransparency = 1,
-		ZIndex = 5,
-	}, EmblemBox)
-	Corner(ArcRing, "full")
-	local ArcStroke = Stroke(ArcRing, ACCENT, 4, 0)
-	local ArcGrad = New("UIGradient", {
-		Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0,0),
-			NumberSequenceKeypoint.new(.32,.15),
-			NumberSequenceKeypoint.new(.33,1),
-			NumberSequenceKeypoint.new(1,1),
-		}),
-	}, ArcStroke)
-
-	-- نقاط مدارية
-	local Orbit = New("Frame", {
-		AnchorPoint = Vector2.new(.5,.5),
-		Position = UDim2.fromScale(.5,.5),
-		Size = UDim2.fromOffset(148,148),
-		BackgroundTransparency = 1,
-		ZIndex = 6,
-	}, EmblemBox)
-
-	local N = 18
-	for I = 1, N do
-		local A = (I/N) * math.pi * 2
-		local S = 3 + (I/N) * 7
-		local D = New("Frame", {
+	local function Dot(Parent, X, Y, Sz, Color, Glow)
+		local F = New("Frame", {
 			AnchorPoint = Vector2.new(.5,.5),
-			Position = UDim2.new(.5, math.cos(A)*74, .5, math.sin(A)*74),
-			Size = UDim2.fromOffset(S,S),
-			BackgroundColor3 = ACCENT,
-			BackgroundTransparency = 1 - (I/N) * .95,
+			Position = UDim2.new(.5, X, .5, Y),
+			Size = UDim2.fromOffset(Sz, Sz),
+			BackgroundColor3 = Color,
 			BorderSizePixel = 0,
 			ZIndex = 6,
-		}, Orbit)
-		Corner(D, "full")
-		if I > N - 4 then
-			Stroke(D, ACCENT, 3, .6)
-		end
+		}, Parent)
+		Corner(F, "full")
+		if Glow then Stroke(F, ACCENT, Glow, .5) end
+		return F
 	end
 
-	local Emblem = BuildStar(EmblemBox, 78, 4)
-	local EmblemPulse = New("UIScale", {Scale = 1}, Emblem)
-	Pulse(EmblemPulse, {Scale = 1.1}, {Scale = 1}, .7, function() return Running end)
+	-- حلقة التقدم (120 علامة ثابتة)
+	local TickN = 120
+	local TickGroup = Group(340)
+	Ring(TickGroup, 168, 1.2, ACCENT, .55)
+	local Ticks = {}
+	for I = 1, TickN do
+		local A = math.rad(-90 + (I - 1) * (360 / TickN))
+		local Big = (I - 1) % 10 == 0
+		local F = New("Frame", {
+			AnchorPoint = Vector2.new(.5,.5),
+			Position = UDim2.new(.5, math.cos(A) * 158, .5, math.sin(A) * 158),
+			Size = UDim2.fromOffset(Big and 2 or 1.4, Big and 11 or 7),
+			Rotation = math.deg(A) + 90,
+			BackgroundColor3 = ACCENT_DARK,
+			BackgroundTransparency = .4,
+			BorderSizePixel = 0,
+			ZIndex = 6,
+		}, TickGroup)
+		Ticks[I] = F
+	end
 
+	-- أربع إبر رئيسية خارج الحلقة
+	local function Needle(Angle)
+		local Ca, Sa = math.cos(Angle), math.sin(Angle)
+		local R0, R1, Steps = 176, 218, 9
+		local Step = (R1 - R0) / Steps
+		for I = 0, Steps - 1 do
+			local T = I / Steps
+			local D = R0 + (I + .5) * Step
+			New("Frame", {
+				AnchorPoint = Vector2.new(.5,.5),
+				Position = UDim2.new(.5, Ca * D, .5, Sa * D),
+				Size = UDim2.fromOffset(Step * 1.4, math.max(.8, 7 * (1 - T) ^ 1.6)),
+				Rotation = math.deg(Angle),
+				BackgroundColor3 = ACCENT,
+				BorderSizePixel = 0,
+				ZIndex = 6,
+			}, TickGroup)
+		end
+	end
+	for K = 0, 3 do Needle(math.rad(-90 + K * 90)) end
+
+	-- حلقة الأرقام الرومانية (تدور)
+	local NumGroup = Group(320)
+	Ring(NumGroup, 150, .8, ACCENT, .7)
+	Ring(NumGroup, 124, 1.2, ACCENT, .5)
+	local RomanNums = {"I","II","III","IV","V","VI","VII","VIII","IX","X","XI","XII"}
+	local NumLabels = {}
+	for I = 1, 12 do
+		local A = math.rad(-90 + (I - 1) * 30)
+		local L = New("TextLabel", {
+			AnchorPoint = Vector2.new(.5,.5),
+			Position = UDim2.new(.5, math.cos(A) * 137, .5, math.sin(A) * 137),
+			Size = UDim2.fromOffset(26, 14),
+			Rotation = math.deg(A) + 90,
+			BackgroundTransparency = 1,
+			Text = RomanNums[I],
+			TextColor3 = ACCENT_SOFT,
+			TextTransparency = .62,
+			TextSize = 10,
+			Font = FONT,
+			ZIndex = 6,
+		}, NumGroup)
+		NumLabels[I] = L
+	end
+	Dot(NumGroup, 124, 0, 6, WHITE, 8)
+
+	-- النجمة الثمانية {8/3} (تدور عكسياً)
+	local OctGroup = Group(260)
+	Ring(OctGroup, 118, .8, ACCENT, .6)
+	local Verts = {}
+	for I = 0, 7 do
+		local A = math.rad(-90 + I * 45)
+		Verts[I] = {math.cos(A) * 118, math.sin(A) * 118}
+	end
+	for I = 0, 7 do
+		local A, B = Verts[I], Verts[(I + 3) % 8]
+		RLine(OctGroup, A[1], A[2], B[1], B[2], 1.2, ACCENT, .35)
+	end
+	for I = 0, 7 do
+		local D = New("Frame", {
+			AnchorPoint = Vector2.new(.5,.5),
+			Position = UDim2.new(.5, Verts[I][1], .5, Verts[I][2]),
+			Size = UDim2.fromOffset(7, 7),
+			Rotation = 45,
+			BackgroundColor3 = (I % 2 == 0) and ACCENT_SOFT or ACCENT,
+			BorderSizePixel = 0,
+			ZIndex = 6,
+		}, OctGroup)
+		Stroke(D, ACCENT, 5, .6)
+	end
+
+	-- الحلقة الداخلية بأسنان
+	local InGroup = Group(200)
+	Ring(InGroup, 84, 2, ACCENT, .2)
+	Ring(InGroup, 74, .8, ACCENT, .6)
+	for I = 0, 11 do
+		local A = math.rad(I * 30)
+		RLine(InGroup, math.cos(A) * 86, math.sin(A) * 86, math.cos(A) * 97, math.sin(A) * 97, 2.4, ACCENT, 0)
+	end
+
+	-- القلب: كرة سوداء تحمل النسبة
+	local OrbGroup = Group(110)
+	local OrbScale = New("UIScale", {Scale = 1}, OrbGroup)
+	for I = 1, 5 do
+		local G = New("Frame", {
+			AnchorPoint = Vector2.new(.5,.5),
+			Position = UDim2.fromScale(.5,.5),
+			Size = UDim2.fromOffset(110 + I * 16, 110 + I * 16),
+			BackgroundColor3 = ACCENT,
+			BackgroundTransparency = .9 + I * .018,
+			BorderSizePixel = 0,
+			ZIndex = 5,
+		}, OrbGroup)
+		Corner(G, "full")
+	end
+	local Orb = New("Frame", {
+		AnchorPoint = Vector2.new(.5,.5),
+		Position = UDim2.fromScale(.5,.5),
+		Size = UDim2.fromOffset(104, 104),
+		BackgroundColor3 = Color3.fromRGB(6,1,3),
+		BorderSizePixel = 0,
+		ZIndex = 7,
+	}, OrbGroup)
+	Corner(Orb, "full")
+	Stroke(Orb, ACCENT, 2, 0)
+	Stroke(Orb, ACCENT, 9, .8)
+	Ring(Orb, 44, .8, ACCENT, .65)
+	Pulse(OrbScale, {Scale = 1.05}, {Scale = .97}, .8, function() return Running end)
+
+	local Pct = New("TextLabel", {
+		AnchorPoint = Vector2.new(.5,.5),
+		Position = UDim2.fromScale(.5,.5),
+		Size = UDim2.fromOffset(100, 40),
+		BackgroundTransparency = 1,
+		Text = "0%",
+		TextColor3 = TEXT,
+		TextSize = 30,
+		Font = FONT_BLACK,
+		TextStrokeColor3 = ACCENT,
+		TextStrokeTransparency = .65,
+		ZIndex = 8,
+	}, Orb)
+
+	-- نجمة مذنّبة تسبق التقدم
+	local Beads = {}
+	for I = 1, 9 do
+		local Sz = math.max(2, 10 - I)
+		local B = New("Frame", {
+			AnchorPoint = Vector2.new(.5,.5),
+			Size = UDim2.fromOffset(Sz, Sz),
+			BackgroundColor3 = (I == 1) and WHITE or ACCENT_SOFT,
+			BackgroundTransparency = (I - 1) * .1,
+			BorderSizePixel = 0,
+			ZIndex = 9,
+		}, SigRoot)
+		Corner(B, "full")
+		if I == 1 then
+			Stroke(B, ACCENT, 9, .45)
+			Stroke(B, WHITE, 3, .6)
+		end
+		Beads[I] = B
+	end
+
+	--==================================================
 	-- العنوان
+	--==================================================
 	local TitleHolder = New("Frame", {
 		AnchorPoint = Vector2.new(.5,.5),
-		Position = UDim2.fromOffset(180,206),
-		Size = UDim2.fromOffset(360,42),
+		Position = UDim2.fromOffset(220, 520),
+		Size = UDim2.fromOffset(440, 54),
 		BackgroundTransparency = 1,
 		ZIndex = 5,
 	}, Center)
-
-	New("UIListLayout", {
+	local TLayout = New("UIListLayout", {
 		FillDirection = Enum.FillDirection.Horizontal,
 		HorizontalAlignment = Enum.HorizontalAlignment.Center,
 		VerticalAlignment = Enum.VerticalAlignment.Center,
-		Padding = UDim.new(0,5),
+		Padding = UDim.new(0, 44),
 		SortOrder = Enum.SortOrder.LayoutOrder,
 	}, TitleHolder)
+	pcall(function()
+		Tween(TLayout, 2, {Padding = UDim.new(0, 10)}, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+	end)
 
+	local Letters = {}
 	local Word = "STORM HUB"
 	for I = 1, #Word do
 		local Ch = Word:sub(I,I)
 		if Ch == " " then
-			New("Frame", {
-				LayoutOrder = I,
-				Size = UDim2.fromOffset(14,40),
-				BackgroundTransparency = 1,
-			}, TitleHolder)
+			New("Frame", {LayoutOrder = I, Size = UDim2.fromOffset(18, 44), BackgroundTransparency = 1}, TitleHolder)
 		else
 			local L = New("TextLabel", {
 				LayoutOrder = I,
 				AutomaticSize = Enum.AutomaticSize.X,
-				Size = UDim2.fromOffset(0,40),
+				Size = UDim2.fromOffset(0, 50),
 				BackgroundTransparency = 1,
 				Text = Ch,
-				TextColor3 = (I <= 5) and ACCENT or TEXT,
-				TextSize = 34,
+				TextColor3 = WHITE,
+				TextSize = 46,
 				Font = FONT_BLACK,
 				TextTransparency = 1,
 				TextStrokeColor3 = ACCENT,
 				TextStrokeTransparency = 1,
 				ZIndex = 5,
 			}, TitleHolder)
-			task.delay(.35 + .07 * I, function()
-				Tween(L, .35, {TextTransparency = 0, TextStrokeTransparency = .6})
+			New("UIGradient", {
+				Color = ColorSequence.new({
+					ColorSequenceKeypoint.new(0, WHITE),
+					ColorSequenceKeypoint.new(.45, ACCENT_SOFT),
+					ColorSequenceKeypoint.new(1, ACCENT),
+				}),
+				Rotation = 90,
+			}, L)
+			local Sc = New("UIScale", {Scale = 1}, L)
+			Letters[#Letters + 1] = {L = L, S = Sc}
+			task.delay(.6 + .09 * I, function()
+				Tween(L, .6, {TextTransparency = 0, TextStrokeTransparency = .6})
 			end)
 		end
 	end
 
-	local Sub = New("TextLabel", {
-		AnchorPoint = Vector2.new(.5,0),
-		Position = UDim2.fromOffset(180,230),
-		Size = UDim2.fromOffset(360,16),
-		BackgroundTransparency = 1,
-		Text = "V7   •   SJJ_ATRpzx",
-		TextColor3 = MUTED,
-		TextTransparency = 1,
-		TextSize = 11,
-		Font = FONT,
-		ZIndex = 5,
-	}, Center)
-	task.delay(1.1, function()
-		Tween(Sub, .5, {TextTransparency = .15})
-	end)
-
-	-- شريط التقدم
-	local BarBack = New("Frame", {
-		AnchorPoint = Vector2.new(.5,0),
-		Position = UDim2.fromOffset(180,262),
-		Size = UDim2.fromOffset(300,8),
-		BackgroundColor3 = PANEL2,
-		BorderSizePixel = 0,
-		ZIndex = 5,
-	}, Center)
-	Corner(BarBack, "full")
-	Stroke(BarBack, ACCENT, 1, .65)
-
-	local BarFill = New("Frame", {
-		Size = UDim2.fromScale(0,1),
+	-- خط فاصل ومعيّن
+	local function TRule(Left)
+		local L = New("Frame", {
+			AnchorPoint = Vector2.new(Left and 1 or 0, .5),
+			Position = UDim2.fromOffset(Left and 208 or 232, 556),
+			Size = UDim2.fromOffset(0, 1),
+			BackgroundColor3 = ACCENT,
+			BorderSizePixel = 0,
+			ZIndex = 5,
+		}, Center)
+		New("UIGradient", {
+			Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, Left and 1 or 0),
+				NumberSequenceKeypoint.new(1, Left and 0 or 1),
+			}),
+		}, L)
+		Tween(L, 1.6, {Size = UDim2.fromOffset(160, 1)}, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+	end
+	TRule(true)
+	TRule(false)
+	local TD = New("Frame", {
+		AnchorPoint = Vector2.new(.5,.5),
+		Position = UDim2.fromOffset(220, 556),
+		Size = UDim2.fromOffset(8, 8),
+		Rotation = 45,
 		BackgroundColor3 = ACCENT,
 		BorderSizePixel = 0,
-		ClipsDescendants = true,
-		ZIndex = 6,
-	}, BarBack)
-	Corner(BarFill, "full")
-	Stroke(BarFill, ACCENT, 4, .55)
-	New("UIGradient", {
-		Color = ColorSequence.new(ACCENT, ACCENT_SOFT),
-	}, BarFill)
-
-	local Shine = New("Frame", {
-		Position = UDim2.new(-.4,0,0,0),
-		Size = UDim2.new(0,46,1,0),
-		BackgroundColor3 = Color3.new(1,1,1),
-		BorderSizePixel = 0,
-		ZIndex = 7,
-	}, BarFill)
-	New("UIGradient", {
-		Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0,1),
-			NumberSequenceKeypoint.new(.5,.55),
-			NumberSequenceKeypoint.new(1,1),
-		}),
-	}, Shine)
+		ZIndex = 5,
+	}, Center)
+	Stroke(TD, ACCENT, 5, .6)
+	Pulse(TD, {BackgroundTransparency = .5}, {BackgroundTransparency = 0}, .8, function() return Running end)
 
 	local Status = New("TextLabel", {
-		Position = UDim2.fromOffset(30,278),
-		Size = UDim2.fromOffset(220,20),
+		AnchorPoint = Vector2.new(.5,.5),
+		Position = UDim2.fromOffset(220, 582),
+		Size = UDim2.fromOffset(420, 18),
 		BackgroundTransparency = 1,
 		Text = "",
-		TextColor3 = MUTED,
-		TextSize = 13,
-		Font = FONT,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		ZIndex = 5,
-	}, Center)
-
-	local Pct = New("TextLabel", {
-		AnchorPoint = Vector2.new(1,0),
-		Position = UDim2.fromOffset(330,276),
-		Size = UDim2.fromOffset(80,22),
-		BackgroundTransparency = 1,
-		Text = "0%",
 		TextColor3 = ACCENT_SOFT,
-		TextSize = 17,
-		Font = FONT_BLACK,
-		TextXAlignment = Enum.TextXAlignment.Right,
+		TextSize = 12,
+		Font = FONT,
+		TextTruncate = Enum.TextTruncate.AtEnd,
 		ZIndex = 5,
 	}, Center)
 
-	local Tip = New("TextLabel", {
-		AnchorPoint = Vector2.new(.5,1),
-		Position = UDim2.new(.5,0,1,-18),
-		Size = UDim2.fromOffset(360,16),
-		BackgroundTransparency = 1,
-		Text = "",
-		TextColor3 = MUTED,
-		TextTransparency = .35,
-		TextSize = 11,
-		Font = FONT,
-		ZIndex = 5,
-	}, Loading)
+	--==================================================
+	-- التحديث كل فريم
+	--==================================================
+	local Shown, Target = 0, 0
+	local LitTicks, LitNums = 0, 0
 
-	local function Strike()
-		Flash.BackgroundTransparency = .82
-		Tween(Flash, .5, {BackgroundTransparency = 1})
+	local function SetTicks(Count)
+		if Count <= LitTicks then return end
+		for I = LitTicks + 1, Count do
+			Tween(Ticks[I], .2, {BackgroundColor3 = ACCENT, BackgroundTransparency = 0})
+		end
+		if LitTicks > 0 then
+			Tween(Ticks[LitTicks], .2, {BackgroundColor3 = ACCENT, Size = UDim2.fromOffset((LitTicks - 1) % 10 == 0 and 2 or 1.4, (LitTicks - 1) % 10 == 0 and 11 or 7)})
+		end
+		if Count < TickN then
+			Tween(Ticks[Count], .2, {BackgroundColor3 = WHITE, Size = UDim2.fromOffset(3, 18)})
+		end
+		LitTicks = Count
 	end
 
-	local Shown, Target = 0, 0
+	local function SetNums(Count)
+		if Count <= LitNums then return end
+		for I = LitNums + 1, Count do
+			Tween(NumLabels[I], .35, {TextTransparency = 0, TextColor3 = WHITE})
+		end
+		LitNums = Count
+	end
 
 	local Spin = RunService.RenderStepped:Connect(function(dt)
-		Orbit.Rotation = (Orbit.Rotation + dt * 240) % 360
-		ArcGrad.Rotation = (ArcGrad.Rotation - dt * 300) % 360
-		Emblem.Rotation = (Emblem.Rotation - dt * 35) % 360
+		local Now = os.clock() - T0
 
-		Shown = Shown + (Target - Shown) * math.min(1, dt * 3.5)
-		BarFill.Size = UDim2.fromScale(math.clamp(Shown/100, 0, 1), 1)
+		Shown = Shown + (Target - Shown) * math.min(1, dt * 3)
 		Pct.Text = math.floor(Shown + .5) .. "%"
-	end)
+		SetTicks(math.floor(Shown / 100 * TickN + .5))
+		SetNums(math.floor(Shown / 100 * 12 + .001))
 
-	task.spawn(function()
-		while Running do
-			Ember()
-			task.wait(.06)
+		NumGroup.Rotation = (NumGroup.Rotation + dt * 9) % 360
+		OctGroup.Rotation = (OctGroup.Rotation - dt * 14) % 360
+		InGroup.Rotation = (InGroup.Rotation + dt * 26) % 360
+		Rays.Rotation = (Rays.Rotation + dt * 2.2) % 360
+
+		RaysPulse = math.max(0, RaysPulse - dt * 1.4)
+		Rays.GroupTransparency = .88 - .06 * math.sin(Now * 1.3) - RaysPulse * .3
+		if Bursting then
+			Rays.GroupTransparency = math.max(.45, Rays.GroupTransparency - dt)
+		end
+
+		local Head = -90 + Shown / 100 * 360
+		for I,B in ipairs(Beads) do
+			local A = math.rad(Head - (I - 1) * 2.4)
+			B.Position = UDim2.fromOffset(math.cos(A) * 168, math.sin(A) * 168)
+		end
+
+		for I = #Parts, 1, -1 do
+			local P = Parts[I]
+			P.Life += dt
+			P.Y -= P.Sp * dt
+			local T = P.Life / P.Max
+			if T >= 1 or P.Y < -10 then
+				P.F:Destroy()
+				table.remove(Parts, I)
+			else
+				P.F.Position = UDim2.fromOffset(P.X + math.sin(Now * P.Fq + P.Ph) * P.Amp, P.Y)
+				P.F.BackgroundTransparency = 1 - math.min(T / .12, 1) * (1 - T) * .9
+			end
 		end
 	end)
 
 	task.spawn(function()
 		while Running do
-			Band.Position = UDim2.new(0,0,0,-110)
-			Tween(Band, 2.8, {Position = UDim2.new(0,0,1,0)}, Enum.EasingStyle.Linear)
-			task.wait(2.9)
+			SpawnEmber()
+			task.wait(.07)
 		end
 	end)
 
+	-- برق عشوائي هادئ في الخلفية
 	task.spawn(function()
-		while Running do
-			Shine.Position = UDim2.new(-.4,0,0,0)
-			Tween(Shine, .9, {Position = UDim2.new(1,0,0,0)}, Enum.EasingStyle.Quad)
-			task.wait(1.3)
+		task.wait(2.5)
+		while Running and not Bursting do
+			task.wait(math.random(32, 55) / 10)
+			if Running and not Bursting then Bolt(false) end
 		end
 	end)
 
+	-- موجة تلمع على حروف العنوان
 	task.spawn(function()
-		task.wait(1.2)
+		task.wait(2.6)
 		while Running do
-			Strike()
-			task.wait(math.random(20,35)/10)
+			for I,Info in ipairs(Letters) do
+				task.delay(.08 * I, function()
+					if not Running then return end
+					Tween(Info.S, .22, {Scale = 1.16})
+					Tween(Info.L, .22, {TextStrokeTransparency = .15})
+					task.wait(.24)
+					if not Running then return end
+					Tween(Info.S, .4, {Scale = 1})
+					Tween(Info.L, .4, {TextStrokeTransparency = .6})
+				end)
+			end
+			task.wait(4)
 		end
 	end)
+
+	local Roman = {"I","II","III","IV","V","VI"}
 
 	local Tips = {
 		"RightShift لإخفاء وإظهار الواجهة",
@@ -1082,37 +1589,78 @@ do
 		{"جاهز", 100},
 	}
 
+	task.wait(1.4)
+	Bolt(false)
+
 	for I,S in ipairs(Stages) do
-		Status.Text = Tr(S[1])
+		Status.Text = Roman[I] .. " / VI   •   " .. Tr(S[1])
 		Status.TextTransparency = 1
-		Tween(Status, .25, {TextTransparency = 0})
+		Tween(Status, .3, {TextTransparency = 0})
 		Tip.Text = Tr(Tips[(I - 1) % #Tips + 1])
 		Target = S[2]
-		task.wait(math.random(55,85)/100)
+		if I > 1 then
+			Bolt(false)
+			Shake()
+		end
+		task.wait(math.random(65, 95) / 100)
 	end
 
-	task.wait(.5)
+	task.wait(.7)
 
-	-- خروج: انفجار الشعار + وميض + تعتيم
-	Strike()
-	Tween(BurstScale, .45, {Scale = 2.8}, Enum.EasingStyle.Back, Enum.EasingDirection.In)
+	--==================================================
+	-- الذروة: برق عظيم + موجات + انفجار الختم
+	--==================================================
+	Bursting = true
+	Bolt(true)
+	task.delay(.12, function() Bolt(true) end)
+	Shake()
+
+	for I = 1, 3 do
+		task.delay((I - 1) * .13, function()
+			local R = New("Frame", {
+				AnchorPoint = Vector2.new(.5,.5),
+				Size = UDim2.fromOffset(340, 340),
+				BackgroundTransparency = 1,
+				ZIndex = 7,
+			}, SigRoot)
+			Corner(R, "full")
+			local St = Stroke(R, ACCENT_SOFT, 5, .05)
+			local Big = 340 + I * 520
+			Tween(R, .8, {Size = UDim2.fromOffset(Big, Big)}, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+			Tween(St, .8, {Transparency = 1, Thickness = .5})
+			Debris:AddItem(R, .9)
+		end)
+	end
+
+	for _,Info in ipairs(Letters) do
+		Tween(Info.L, .3, {TextStrokeTransparency = 0})
+		Tween(Info.S, .3, {Scale = 1.2})
+	end
+
+	Tween(SigScale, .35, {Scale = 1.12}, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+	task.wait(.55)
+	Tween(SigScale, .6, {Scale = 3.4}, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+	for _,Info in ipairs(Letters) do
+		Tween(Info.L, .5, {TextTransparency = 1, TextStrokeTransparency = 1})
+	end
 
 	local Fade = New("Frame", {
 		Size = UDim2.fromScale(1,1),
-		BackgroundColor3 = Color3.new(0,0,0),
+		BackgroundColor3 = BLACK,
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		ZIndex = 200,
 	}, Gui)
-	Tween(Fade, .4, {BackgroundTransparency = 0})
-	task.wait(.45)
+	task.wait(.25)
+	Tween(Fade, .45, {BackgroundTransparency = 0})
+	task.wait(.5)
 
 	Running = false
 	Spin:Disconnect()
 	Loading:Destroy()
 
-	Tween(Fade, .5, {BackgroundTransparency = 1})
-	Debris:AddItem(Fade, .6)
+	Tween(Fade, .6, {BackgroundTransparency = 1})
+	Debris:AddItem(Fade, .7)
 end
 
 TrackTheme = true
@@ -1146,8 +1694,8 @@ local function Fit()
 	return math.clamp(math.min(V.X/520, V.Y/350), .5, 1.15)
 end
 
--- رمز الإشعاع الكبير يدور في الخلفية (متمركز خلف منطقة المحتوى)
-local BGSymbol = BuildRadiation(Main, 400, 1, UDim2.new(.5,60,.5,22), .84, 0)
+-- الشعار الكبير يدور في الخلفية (متمركز خلف منطقة المحتوى)
+local BGSymbol = BuildEmblem1(Main, 250, 1, UDim2.new(.5,60,.5,22), .84, 0)
 
 --// Header
 local Header = New("Frame", {
@@ -1165,7 +1713,7 @@ New("Frame", {
 	BorderSizePixel = 0,
 }, Header)
 
-local HeaderLogo = BuildRadiation(Header, 28, 6, UDim2.new(0,28,.5,0), 0, 2)
+local HeaderLogo = BuildEmblem1(Header, 30, 0, UDim2.new(0,28,.5,0), 0, 2)
 
 New("TextLabel", {
 	AnchorPoint = Vector2.new(0,.5),
@@ -1643,24 +2191,80 @@ local function RefreshFOV()
 	FOVCircle.Visible = Cfg.Aim and Cfg.ShowFOV
 end
 
+--// TARGETS (لاعبين + شخصيات آلية)
+local NPCCache = {}
+
+local function RefreshNPCs()
+	local List = {}
+	for _,D in ipairs(workspace:GetDescendants()) do
+		if D:IsA("Humanoid") then
+			local M = D.Parent
+			if M and M:IsA("Model") and M ~= Player.Character
+			and not Players:GetPlayerFromCharacter(M)
+			and M:FindFirstChild("HumanoidRootPart") then
+				List[#List + 1] = M
+			end
+		end
+	end
+	NPCCache = List
+end
+
+local function SameTeam(P)
+	if not P then return false end
+	if Player.Team ~= nil and P.Team == Player.Team then return true end
+	if not Player.Neutral and not P.Neutral and Player.TeamColor == P.TeamColor then return true end
+	return false
+end
+
+local function GetTargets(IncludeNPC)
+	local List = {}
+	for _,P in ipairs(Players:GetPlayers()) do
+		if P ~= Player and P.Character then
+			List[#List + 1] = {Char = P.Character, P = P}
+		end
+	end
+	if IncludeNPC then
+		for _,M in ipairs(NPCCache) do
+			List[#List + 1] = {Char = M}
+		end
+	end
+	return List
+end
+
 --// ESP
 local ESPObjects = {}
+
+local TracerLayer = New("Frame", {
+	Name = "Tracers",
+	Size = UDim2.fromScale(1,1),
+	BackgroundTransparency = 1,
+	ZIndex = 3,
+}, Gui)
 
 local function ESPRemove(Char)
 	local D = ESPObjects[Char]
 	if D then
 		if D.Highlight then D.Highlight:Destroy() end
 		if D.Billboard then D.Billboard:Destroy() end
+		if D.Box then D.Box:Destroy() end
+		if D.Tracer then D.Tracer:Destroy() end
 		ESPObjects[Char] = nil
 	end
 end
 
-local function ESPAdd(Char, P)
+local function ESPRemoveNPCs()
+	for Char,D in pairs(ESPObjects) do
+		if not D.P then ESPRemove(Char) end
+	end
+end
+
+local function ESPAdd(Char, Name, P)
 	if not Cfg.ESP or not Char or Char == Player.Character then return end
 
 	local Head = Char:FindFirstChild("Head")
 	local Hum = Char:FindFirstChildOfClass("Humanoid")
-	if not Head or not Hum then return end
+	local Root = Char:FindFirstChild("HumanoidRootPart")
+	if not Head or not Hum or not Root then return end
 
 	ESPRemove(Char)
 
@@ -1688,7 +2292,7 @@ local function ESPAdd(Char, P)
 	New("TextLabel", {
 		Size = UDim2.new(1,0,0,18),
 		BackgroundTransparency = 1,
-		Text = P.DisplayName,
+		Text = Name or Char.Name,
 		TextColor3 = TEXT,
 		TextStrokeColor3 = Color3.new(0,0,0),
 		TextStrokeTransparency = .3,
@@ -1725,21 +2329,61 @@ local function ESPAdd(Char, P)
 	}, HPBG)
 	Corner(HPFill, "full")
 
+	-- صندوق حول الشخصية (المقاس بالـ studs)
+	local Box = New("BillboardGui", {
+		Name = "StormBox",
+		Adornee = Root,
+		Size = UDim2.fromScale(4.2, 6),
+		AlwaysOnTop = true,
+		MaxDistance = 5000,
+		Enabled = Cfg.ESPBox,
+	}, Root)
+	local BoxFrame = New("Frame", {
+		Size = UDim2.fromScale(1,1),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+	}, Box)
+	local BoxStroke = Stroke(BoxFrame, ACCENT, 1.5, 0)
+
+	-- خط من أسفل الشاشة للهدف
+	local Tracer = New("Frame", {
+		AnchorPoint = Vector2.new(.5,.5),
+		Size = UDim2.fromOffset(0,1.5),
+		BackgroundColor3 = ACCENT,
+		BorderSizePixel = 0,
+		Visible = false,
+		ZIndex = 3,
+	}, TracerLayer)
+
 	ESPObjects[Char] = {
 		Highlight = HL,
 		Billboard = BB,
+		Box = Box,
+		BoxStroke = BoxStroke,
+		Tracer = Tracer,
 		Head = Head,
+		Root = Root,
 		Hum = Hum,
 		Info = Info,
 		HP = HPFill,
+		P = P,
+		InRange = true,
 	}
 end
 
 local function ESPEnableAll()
 	for _,P in ipairs(Players:GetPlayers()) do
 		if P ~= Player and P.Character then
-			task.spawn(ESPAdd, P.Character, P)
+			task.spawn(ESPAdd, P.Character, P.DisplayName, P)
 		end
+	end
+	if Cfg.NPCESP then
+		task.spawn(function()
+			RefreshNPCs()
+			for _,M in ipairs(NPCCache) do
+				ESPAdd(M, M.Name, nil)
+			end
+		end)
 	end
 end
 
@@ -1752,23 +2396,57 @@ end
 local ESPTimer = 0
 local function ESPUpdate(dt)
 	ESPTimer += dt
-	if ESPTimer < .1 then return end
-	ESPTimer = 0
+	local Slow = ESPTimer >= .1
+	if Slow then ESPTimer = 0 end
 
 	local CamPos = Camera.CFrame.Position
+	local V = Camera.ViewportSize
+	local From = Vector2.new(V.X / 2, V.Y)
+
 	for Char,D in pairs(ESPObjects) do
-		if not Char.Parent or not D.Head.Parent then
+		if not Char.Parent or not D.Head.Parent or not D.Root.Parent then
 			ESPRemove(Char)
 		else
-			local Dist = math.floor((CamPos - D.Head.Position).Magnitude)
-			local InRange = Dist <= Cfg.ESPDist
-			local HP = math.max(0, math.floor(D.Hum.Health))
-			local Pct = math.clamp(D.Hum.Health / math.max(D.Hum.MaxHealth, 1), 0, 1)
-			D.Highlight.Enabled = Cfg.ESPHighlight and InRange
-			D.Billboard.Enabled = Cfg.ESPInfo and InRange
-			D.Info.Text = Dist .. "m  |  " .. HP .. " HP"
-			D.HP.Size = UDim2.fromScale(Pct, 1)
-			D.HP.BackgroundColor3 = ACCENT:Lerp(Color3.fromRGB(60,255,120), Pct)
+			if Slow then
+				local Dist = math.floor((CamPos - D.Root.Position).Magnitude)
+				D.InRange = Dist <= Cfg.ESPDist
+				local HP = math.max(0, math.floor(D.Hum.Health))
+				local Pct = math.clamp(D.Hum.Health / math.max(D.Hum.MaxHealth, 1), 0, 1)
+
+				local Col = ACCENT
+				if Cfg.ESPTeam and D.P and D.P.Team then
+					Col = D.P.TeamColor.Color
+				end
+
+				D.Highlight.Enabled = Cfg.ESPHighlight and D.InRange
+				D.Highlight.FillColor = Col
+				D.Highlight.OutlineColor = Col
+				D.Billboard.Enabled = Cfg.ESPInfo and D.InRange
+				D.Box.Enabled = Cfg.ESPBox and D.InRange
+				D.BoxStroke.Color = Col
+				D.Tracer.BackgroundColor3 = Col
+
+				local Tool = Char:FindFirstChildOfClass("Tool")
+				D.Info.Text = Dist .. "m  |  " .. HP .. " HP" .. (Tool and ("  |  " .. Tool.Name) or "")
+				D.HP.Size = UDim2.fromScale(Pct, 1)
+				D.HP.BackgroundColor3 = ACCENT:Lerp(Color3.fromRGB(60,255,120), Pct)
+			end
+
+			if Cfg.ESPTracer and D.InRange then
+				local SP, On = Camera:WorldToViewportPoint(D.Root.Position)
+				if On then
+					local To = Vector2.new(SP.X, SP.Y)
+					local Diff = To - From
+					D.Tracer.Position = UDim2.fromOffset((From.X + To.X) / 2, (From.Y + To.Y) / 2)
+					D.Tracer.Size = UDim2.fromOffset(Diff.Magnitude, 1.5)
+					D.Tracer.Rotation = math.deg(math.atan2(Diff.Y, Diff.X))
+					D.Tracer.Visible = true
+				else
+					D.Tracer.Visible = false
+				end
+			else
+				D.Tracer.Visible = false
+			end
 		end
 	end
 end
@@ -1780,9 +2458,10 @@ local function HookPlayer(P)
 		task.spawn(function()
 			Char:WaitForChild("Head", 5)
 			Char:WaitForChild("Humanoid", 5)
+			Char:WaitForChild("HumanoidRootPart", 5)
 			task.wait(.2)
 			if Cfg.ESP then
-				ESPAdd(Char, P)
+				ESPAdd(Char, P.DisplayName, P)
 			end
 		end)
 	end)
@@ -1812,16 +2491,13 @@ local function GetAimPart(Char)
 	return Root
 end
 
-local function ValidPlayer(P)
-	if not P or P == Player then return false end
-
-	local Char = P.Character
-	if not Char or not Char.Parent then return false end
+local function ValidChar(Char, P)
+	if not Char or not Char.Parent or Char == Player.Character then return false end
 
 	local Hum = Char:FindFirstChildOfClass("Humanoid")
 	if not Hum or Hum.Health <= 0 then return false end
 	if Char:FindFirstChildOfClass("ForceField") then return false end
-	if Cfg.TeamCheck and Player.Team ~= nil and P.Team == Player.Team then return false end
+	if P and Cfg.TeamCheck and SameTeam(P) then return false end
 
 	return GetAimPart(Char) ~= nil
 end
@@ -1835,17 +2511,29 @@ end
 local function FindTarget()
 	local V = Camera.ViewportSize
 	local Center = Vector2.new(V.X/2, V.Y/2)
-	local Best, BestDist = nil, Cfg.FOV
+	local CamPos = Camera.CFrame.Position
+	local Best, BestScore = nil, nil
 
-	for _,P in ipairs(Players:GetPlayers()) do
-		if ValidPlayer(P) then
-			local Part = GetAimPart(P.Character)
-			local SP, On = Camera:WorldToViewportPoint(Part.Position)
+	for _,T in ipairs(GetTargets(Cfg.NPCAim)) do
+		if ValidChar(T.Char, T.P) then
+			local Part = GetAimPart(T.Char)
+			local Dist = (Part.Position - CamPos).Magnitude
 
-			if On then
-				local D = (Vector2.new(SP.X, SP.Y) - Center).Magnitude
-				if D <= BestDist and (not Cfg.WallCheck or IsVisible(Part, P.Character)) then
-					Best, BestDist = P, D
+			if Dist <= Cfg.AimDist then
+				local SP, On = Camera:WorldToViewportPoint(Part.Position)
+				if On then
+					local D = (Vector2.new(SP.X, SP.Y) - Center).Magnitude
+					if D <= Cfg.FOV and (not Cfg.WallCheck or IsVisible(Part, T.Char)) then
+						local Score = D
+						if Cfg.Priority == "Dist" then
+							Score = Dist
+						elseif Cfg.Priority == "HP" then
+							Score = T.Char:FindFirstChildOfClass("Humanoid").Health
+						end
+						if not BestScore or Score < BestScore then
+							Best, BestScore = T.Char, Score
+						end
+					end
 				end
 			end
 		end
@@ -1867,9 +2555,12 @@ local function AimStep(dt)
 		return
 	end
 
-	local KeepLock = Cfg.Lock
-		and ValidPlayer(CurrentTarget)
-		and (not Cfg.WallCheck or IsVisible(GetAimPart(CurrentTarget.Character), CurrentTarget.Character))
+	local KeepLock = false
+	if Cfg.Lock and CurrentTarget then
+		local P = Players:GetPlayerFromCharacter(CurrentTarget)
+		local Part = ValidChar(CurrentTarget, P) and GetAimPart(CurrentTarget)
+		KeepLock = Part and (not Cfg.WallCheck or IsVisible(Part, CurrentTarget)) or false
+	end
 
 	if not KeepLock then
 		CurrentTarget = FindTarget()
@@ -1877,42 +2568,73 @@ local function AimStep(dt)
 
 	if not CurrentTarget then return end
 
-	local Part = GetAimPart(CurrentTarget.Character)
+	local Part = GetAimPart(CurrentTarget)
 	if not Part then
 		CurrentTarget = nil
 		return
 	end
 
+	local Pos = Part.Position
+	if Cfg.Pred > 0 then
+		Pos += Part.AssemblyLinearVelocity * (Cfg.Pred / 500)
+	end
+
 	local Speed = 4 + (100 - Cfg.Smooth) * .6
 	local Alpha = 1 - math.exp(-Speed * dt)
-	local Desired = CFrame.lookAt(Camera.CFrame.Position, Part.Position)
 
-	Camera.CFrame = Camera.CFrame:Lerp(Desired, Alpha)
+	if Cfg.AimMode == "Mouse" and typeof(mousemoverel) == "function" then
+		local SP, On = Camera:WorldToViewportPoint(Pos)
+		if On then
+			local Delta = Vector2.new(SP.X, SP.Y) - UIS:GetMouseLocation()
+			pcall(mousemoverel, Delta.X * Alpha, Delta.Y * Alpha)
+		end
+	else
+		local Desired = CFrame.lookAt(Camera.CFrame.Position, Pos)
+		Camera.CFrame = Camera.CFrame:Lerp(Desired, Alpha)
+	end
 end
 
 RunService:BindToRenderStep("StormHub_Aim", Enum.RenderPriority.Camera.Value + 1, AimStep)
 
+
+--// HELPERS
+local function GetRoot()
+	local Char = Player.Character
+	return Char and Char:FindFirstChild("HumanoidRootPart")
+end
+
+local function GetHum()
+	local Char = Player.Character
+	return Char and Char:FindFirstChildOfClass("Humanoid")
+end
+
 --// MOVEMENT
 local WasApplied = false
+local OrigWalk, OrigJump = 16, 50
 
 local function ApplyMovement()
-	local Char = Player.Character
-	local Hum = Char and Char:FindFirstChildOfClass("Humanoid")
+	local Hum = GetHum()
 	if not Hum then return end
 
 	if Cfg.Speed or Cfg.Jump then
-		WasApplied = true
+		if not WasApplied then
+			WasApplied = true
+			OrigWalk, OrigJump = Hum.WalkSpeed, Hum.JumpPower
+		end
 		Hum.UseJumpPower = true
-		if Cfg.Speed then Hum.WalkSpeed = Cfg.SpeedValue end
+		if Cfg.Speed then
+			Hum.WalkSpeed = (Cfg.SpeedMode == "Walk") and Cfg.SpeedValue or OrigWalk
+		end
 		if Cfg.Jump then Hum.JumpPower = Cfg.JumpValue end
 	elseif WasApplied then
 		WasApplied = false
-		Hum.WalkSpeed = NormalSpeed
-		Hum.JumpPower = NormalJump
+		Hum.WalkSpeed = OrigWalk
+		Hum.JumpPower = OrigJump
 	end
 end
 
 Bind(Player.CharacterAdded, function(Char)
+	WasApplied = false
 	Char:WaitForChild("Humanoid")
 	task.wait()
 	ApplyMovement()
@@ -1922,9 +2644,7 @@ end)
 local FlyActive = false
 
 local function FlyStep()
-	local Char = Player.Character
-	local Hum = Char and Char:FindFirstChildOfClass("Humanoid")
-	local Root = Char and Char:FindFirstChild("HumanoidRootPart")
+	local Hum, Root = GetHum(), GetRoot()
 
 	if Cfg.Fly and Hum and Root then
 		if not FlyActive then
@@ -1972,8 +2692,7 @@ end)
 --// INFINITE JUMP
 Bind(UIS.JumpRequest, function()
 	if not Cfg.InfJump then return end
-	local Char = Player.Character
-	local Hum = Char and Char:FindFirstChildOfClass("Humanoid")
+	local Hum = GetHum()
 	if Hum then
 		Hum:ChangeState(Enum.HumanoidStateType.Jumping)
 	end
@@ -1988,9 +2707,146 @@ Bind(Player.Idled, function()
 	end)
 end)
 
---// WORLD (جاذبية / إضاءة / زاوية الكاميرا)
-local GravOn, FBOn, FOVOn = false, false, false
-local FBSaved = {}
+--// CLICK TELEPORT (Ctrl + كليك)
+Bind(UIS.InputBegan, function(Input, Processed)
+	if Processed or not Cfg.ClickTP then return end
+	if Input.UserInputType == Enum.UserInputType.MouseButton1 and UIS:IsKeyDown(Enum.KeyCode.LeftControl) then
+		local Root = GetRoot()
+		if not Root then return end
+		local Loc = UIS:GetMouseLocation()
+		local Ray = Camera:ViewportPointToRay(Loc.X, Loc.Y)
+		RayParams.FilterDescendantsInstances = {Player.Character}
+		local R = workspace:Raycast(Ray.Origin, Ray.Direction * 3000, RayParams)
+		if R then
+			Root.CFrame = CFrame.new(R.Position + Vector3.new(0, 3.5, 0))
+		end
+	end
+end)
+
+--// الانتقال واللاعبين
+local SavedCF = nil
+local NextIdx = 0
+
+local function NearestPlayerChar()
+	local Root = GetRoot()
+	if not Root then return nil end
+	local Best, BestD = nil, nil
+	for _,P in ipairs(Players:GetPlayers()) do
+		local C = P ~= Player and P.Character
+		local T = C and C:FindFirstChild("HumanoidRootPart")
+		local H = C and C:FindFirstChildOfClass("Humanoid")
+		if T and H and H.Health > 0 then
+			local D = (T.Position - Root.Position).Magnitude
+			if not BestD or D < BestD then Best, BestD = C, D end
+		end
+	end
+	return Best
+end
+
+local function TeleportToChar(Char)
+	local Root = GetRoot()
+	local T = Char and Char:FindFirstChild("HumanoidRootPart")
+	if Root and T then
+		Root.CFrame = T.CFrame * CFrame.new(0, 0, 3)
+	end
+end
+
+local function NextPlayerChar()
+	local List = {}
+	for _,P in ipairs(Players:GetPlayers()) do
+		local C = P ~= Player and P.Character
+		if C and C:FindFirstChild("HumanoidRootPart") then
+			List[#List + 1] = C
+		end
+	end
+	if #List == 0 then return nil end
+	NextIdx = NextIdx % #List + 1
+	return List[NextIdx]
+end
+
+--// EXTRA (سرعة انتقال / قفز تلقائي / إطلاق تلقائي / مراقبة / شخصيات آلية)
+local NPCTick = 0
+local LastShot = 0
+local SpecOn = false
+
+local function Click()
+	if typeof(mouse1click) == "function" then
+		pcall(mouse1click)
+		return
+	end
+	pcall(function()
+		local VIM = game:GetService("VirtualInputManager")
+		local P = UIS:GetMouseLocation()
+		VIM:SendMouseButtonEvent(P.X, P.Y, 0, true, game, 0)
+		VIM:SendMouseButtonEvent(P.X, P.Y, 0, false, game, 0)
+	end)
+end
+
+local function TriggerStep()
+	if not Cfg.Trigger or os.clock() - LastShot < (Cfg.TriggerDelay / 1000 + .05) then return end
+
+	local V = Camera.ViewportSize
+	local Ray = Camera:ViewportPointToRay(V.X / 2, V.Y / 2)
+	RayParams.FilterDescendantsInstances = {Player.Character}
+	local R = workspace:Raycast(Ray.Origin, Ray.Direction * Cfg.AimDist, RayParams)
+	if not R then return end
+
+	local Char = R.Instance:FindFirstAncestorOfClass("Model")
+	while Char and not Char:FindFirstChildOfClass("Humanoid") do
+		Char = Char.Parent and Char.Parent:FindFirstAncestorOfClass("Model")
+	end
+	if not Char then return end
+
+	local P = Players:GetPlayerFromCharacter(Char)
+	if (P or Cfg.NPCAim) and ValidChar(Char, P) then
+		LastShot = os.clock()
+		Click()
+	end
+end
+
+local function ExtraStep(dt)
+	local Hum, Root = GetHum(), GetRoot()
+
+	if Cfg.NPCAim or Cfg.NPCESP then
+		NPCTick -= dt
+		if NPCTick <= 0 then
+			NPCTick = 4
+			RefreshNPCs()
+			if Cfg.ESP and Cfg.NPCESP then
+				for _,M in ipairs(NPCCache) do
+					if not ESPObjects[M] then ESPAdd(M, M.Name, nil) end
+				end
+			end
+		end
+	end
+
+	if Cfg.Speed and Cfg.SpeedMode == "CFrame" and Hum and Root and Hum.MoveDirection.Magnitude > 0 then
+		local Extra = math.max(0, Cfg.SpeedValue - OrigWalk)
+		Root.CFrame += Hum.MoveDirection * Extra * dt
+	end
+
+	if Cfg.Bhop and Hum and UIS:IsKeyDown(Enum.KeyCode.Space) and Hum.FloorMaterial ~= Enum.Material.Air then
+		Hum:ChangeState(Enum.HumanoidStateType.Jumping)
+	end
+
+	TriggerStep()
+
+	if Cfg.Spectate then
+		local T = NearestPlayerChar()
+		local TH = T and T:FindFirstChildOfClass("Humanoid")
+		if TH then
+			SpecOn = true
+			if Camera.CameraSubject ~= TH then Camera.CameraSubject = TH end
+		end
+	elseif SpecOn then
+		SpecOn = false
+		if Hum then Camera.CameraSubject = Hum end
+	end
+end
+
+--// WORLD (جاذبية / إضاءة / ضباب / وقت / كاميرا)
+local GravOn, FBOn, FOVOn, FogOn, TimeOn, ZoomOn = false, false, false, false, false, false
+local FBSaved, FogSaved, TimeSaved, ZoomSaved = {}, {}, nil, {}
 
 local function WorldStep()
 	if Cfg.Gravity then
@@ -2026,6 +2882,32 @@ local function WorldStep()
 		end
 	end
 
+	if Cfg.NoFog then
+		local Atm = Lighting:FindFirstChildOfClass("Atmosphere")
+		if not FogOn then
+			FogOn = true
+			FogSaved = {FogEnd = Lighting.FogEnd, Density = Atm and Atm.Density}
+		end
+		Lighting.FogEnd = 1e6
+		if Atm then Atm.Density = 0 end
+	elseif FogOn then
+		FogOn = false
+		Lighting.FogEnd = FogSaved.FogEnd
+		local Atm = Lighting:FindFirstChildOfClass("Atmosphere")
+		if Atm and FogSaved.Density then Atm.Density = FogSaved.Density end
+	end
+
+	if Cfg.TimeLock then
+		if not TimeOn then
+			TimeOn = true
+			TimeSaved = Lighting.ClockTime
+		end
+		Lighting.ClockTime = Cfg.TimeValue
+	elseif TimeOn then
+		TimeOn = false
+		if TimeSaved then Lighting.ClockTime = TimeSaved end
+	end
+
 	if Cfg.CamFOV then
 		FOVOn = true
 		Camera.FieldOfView = Cfg.CamFOVValue
@@ -2033,6 +2915,87 @@ local function WorldStep()
 		FOVOn = false
 		Camera.FieldOfView = 70
 	end
+
+	if Cfg.Zoom then
+		if not ZoomOn then
+			ZoomOn = true
+			ZoomSaved = {Max = Player.CameraMaxZoomDistance, Min = Player.CameraMinZoomDistance}
+		end
+		Player.CameraMaxZoomDistance = 1000
+		Player.CameraMinZoomDistance = .5
+	elseif ZoomOn then
+		ZoomOn = false
+		Player.CameraMaxZoomDistance = ZoomSaved.Max
+		Player.CameraMinZoomDistance = ZoomSaved.Min
+	end
+end
+
+--// X-RAY
+local XrayParts = {}
+
+local function SetXray(On)
+	if On then
+		task.spawn(function()
+			local N = 0
+			for _,D in ipairs(workspace:GetDescendants()) do
+				if not Cfg.Xray then break end
+				if D:IsA("BasePart") and D.Transparency < .6 then
+					local M = D:FindFirstAncestorOfClass("Model")
+					if not (M and M:FindFirstChildOfClass("Humanoid")) then
+						XrayParts[#XrayParts + 1] = D
+						pcall(function() D.LocalTransparencyModifier = .6 end)
+					end
+				end
+				N += 1
+				if N % 400 == 0 then task.wait() end
+			end
+		end)
+	else
+		for _,D in ipairs(XrayParts) do
+			pcall(function() D.LocalTransparencyModifier = 0 end)
+		end
+		XrayParts = {}
+	end
+end
+
+--// تخفيف الجرافيكس
+local function BoostFPS()
+	task.spawn(function()
+		pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
+		Lighting.GlobalShadows = false
+		local N = 0
+		for _,D in ipairs(workspace:GetDescendants()) do
+			if D:IsA("ParticleEmitter") or D:IsA("Trail") or D:IsA("Smoke") or D:IsA("Fire") or D:IsA("Sparkles") then
+				pcall(function() D.Enabled = false end)
+			elseif D:IsA("BasePart") then
+				pcall(function() D.CastShadow = false end)
+			elseif D:IsA("Decal") or D:IsA("Texture") then
+				pcall(function() D.Transparency = 1 end)
+			end
+			N += 1
+			if N % 400 == 0 then task.wait() end
+		end
+	end)
+end
+
+--// السيرفر
+local function ServerHop()
+	task.spawn(function()
+		local Ok, Res = pcall(function()
+			return HttpService:JSONDecode(game:HttpGet(
+				"https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100"))
+		end)
+		if Ok and type(Res) == "table" and Res.data then
+			for _,S in ipairs(Res.data) do
+				if S.id ~= game.JobId and S.playing < S.maxPlayers then
+					pcall(function()
+						TeleportService:TeleportToPlaceInstance(game.PlaceId, S.id, Player)
+					end)
+					return
+				end
+			end
+		end
+	end)
 end
 
 --==================================================
@@ -2081,6 +3044,18 @@ Slider(AimPage, "نعومة التصويب", 1, 100, Cfg.Smooth, function(V)
 	Cfg.Smooth = V
 end)
 
+Section(AimPage, "ميزات متقدمة")
+Selector(AimPage, "طريقة التصويب", {{"Camera","الكاميرا"},{"Mouse","الماوس"}}, Cfg.AimMode, function(V) Cfg.AimMode = V end)
+Selector(AimPage, "أولوية الهدف", {{"Cross","الأقرب للمؤشر"},{"Dist","الأقرب مسافة"},{"HP","الأقل صحة"}}, Cfg.Priority, function(V) Cfg.Priority = V end)
+Slider(AimPage, "أقصى مسافة للتصويب", 50, 3000, Cfg.AimDist, function(V) Cfg.AimDist = V end)
+Slider(AimPage, "توقّع حركة الهدف", 0, 100, Cfg.Pred, function(V) Cfg.Pred = V end)
+Toggle(AimPage, "استهداف الشخصيات الآلية (NPC)", Cfg.NPCAim, function(V)
+	Cfg.NPCAim = V
+	if V then task.spawn(RefreshNPCs) end
+end)
+Toggle(AimPage, "الإطلاق التلقائي (Trigger)", Cfg.Trigger, function(V) Cfg.Trigger = V end)
+Slider(AimPage, "تأخير الإطلاق", 0, 300, Cfg.TriggerDelay, function(V) Cfg.TriggerDelay = V end)
+
 --// الرؤية
 Section(ESPPage, "كشف اللاعبين")
 Toggle(ESPPage, "تفعيل الكشف", Cfg.ESP, function(V)
@@ -2092,11 +3067,23 @@ Toggle(ESPPage, "الاسم والمسافة والصحة", Cfg.ESPInfo, functio
 Slider(ESPPage, "أقصى مسافة للكشف", 100, 5000, Cfg.ESPDist, function(V)
 	Cfg.ESPDist = V
 end)
+Toggle(ESPPage, "صناديق الكشف (Box)", Cfg.ESPBox, function(V) Cfg.ESPBox = V end)
+Toggle(ESPPage, "خطوط الكشف (Tracers)", Cfg.ESPTracer, function(V) Cfg.ESPTracer = V end)
+Toggle(ESPPage, "ألوان الفرق", Cfg.ESPTeam, function(V) Cfg.ESPTeam = V end)
+Toggle(ESPPage, "كشف الشخصيات الآلية (NPC)", Cfg.NPCESP, function(V)
+	Cfg.NPCESP = V
+	if V then
+		if Cfg.ESP then ESPEnableAll() end
+	else
+		ESPRemoveNPCs()
+	end
+end)
 
 --// اللاعب
 Section(PlayerPage, "السرعة")
 Toggle(PlayerPage, "تفعيل السرعة", Cfg.Speed, function(V) Cfg.Speed = V end)
 Slider(PlayerPage, "قيمة السرعة", 1, 300, Cfg.SpeedValue, function(V) Cfg.SpeedValue = V end)
+Selector(PlayerPage, "طريقة السرعة", {{"Walk","عادية"},{"CFrame","انتقال"}}, Cfg.SpeedMode, function(V) Cfg.SpeedMode = V end)
 
 Section(PlayerPage, "القفز")
 Toggle(PlayerPage, "تفعيل القفز", Cfg.Jump, function(V) Cfg.Jump = V end)
@@ -2111,6 +3098,23 @@ Section(PlayerPage, "الفيزياء")
 Toggle(PlayerPage, "اختراق الجدران (Noclip)", Cfg.Noclip, function(V) Cfg.Noclip = V end)
 Toggle(PlayerPage, "تغيير الجاذبية", Cfg.Gravity, function(V) Cfg.Gravity = V end)
 Slider(PlayerPage, "قيمة الجاذبية", 0, 300, Cfg.GravityValue, function(V) Cfg.GravityValue = V end)
+
+Section(PlayerPage, "التنقل")
+Toggle(PlayerPage, "قفز تلقائي (Bhop)", Cfg.Bhop, function(V) Cfg.Bhop = V end)
+Toggle(PlayerPage, "انتقال بالنقر (Ctrl + كليك)", Cfg.ClickTP, function(V) Cfg.ClickTP = V end)
+Button(PlayerPage, "حفظ الموقع", function()
+	local R = GetRoot()
+	if R then SavedCF = R.CFrame end
+end)
+Button(PlayerPage, "الانتقال للموقع المحفوظ", function()
+	local R = GetRoot()
+	if R and SavedCF then R.CFrame = SavedCF end
+end)
+
+Section(PlayerPage, "اللاعبين")
+Button(PlayerPage, "انتقال لأقرب لاعب", function() TeleportToChar(NearestPlayerChar()) end)
+Button(PlayerPage, "انتقال للاعب التالي", function() TeleportToChar(NextPlayerChar()) end)
+Toggle(PlayerPage, "مراقبة أقرب لاعب", Cfg.Spectate, function(V) Cfg.Spectate = V end)
 
 --// العالم
 Section(WorldPage, "الرؤية والإضاءة")
@@ -2129,6 +3133,25 @@ Button(WorldPage, "إعادة الدخول للسيرفر", function()
 	pcall(function()
 		TeleportService:Teleport(game.PlaceId, Player)
 	end)
+end)
+
+Section(WorldPage, "الأداء والبيئة")
+Toggle(WorldPage, "إزالة الضباب", Cfg.NoFog, function(V) Cfg.NoFog = V end)
+Toggle(WorldPage, "تثبيت الوقت", Cfg.TimeLock, function(V) Cfg.TimeLock = V end)
+Slider(WorldPage, "الوقت", 0, 24, Cfg.TimeValue, function(V) Cfg.TimeValue = V end)
+Toggle(WorldPage, "كشف الجدران (X-Ray)", Cfg.Xray, function(V)
+	Cfg.Xray = V
+	SetXray(V)
+end)
+Toggle(WorldPage, "فتح حدود الكاميرا", Cfg.Zoom, function(V) Cfg.Zoom = V end)
+Button(WorldPage, "تخفيف الجرافيكس (FPS)", BoostFPS)
+
+Section(WorldPage, "السيرفر")
+Button(WorldPage, "تغيير السيرفر", ServerHop)
+Button(WorldPage, "نسخ JobId", function()
+	if typeof(setclipboard) == "function" then
+		pcall(setclipboard, game.JobId)
+	end
 end)
 
 --// الإعدادات
@@ -2427,7 +3450,7 @@ local Bubble = New("TextButton", {
 	Name = "Bubble",
 	AnchorPoint = Vector2.new(.5,.5),
 	Position = UDim2.new(0,44,.5,0),
-	Size = UDim2.fromOffset(48,48),
+	Size = UDim2.fromOffset(58,58),
 	BackgroundColor3 = BG,
 	Text = "",
 	AutoButtonColor = false,
@@ -2438,7 +3461,7 @@ Corner(Bubble, "full")
 Stroke(Bubble, ACCENT, 2, 0)
 AddGlow(Bubble)
 
-local BubbleSymbol = BuildRadiation(Bubble, 32, 6, UDim2.fromScale(.5,.5), 0, 11)
+local BubbleSymbol = BuildEmblem2(Bubble, 50, UDim2.fromScale(.5,.5), 0, 11)
 
 local function ShowMain()
 	if MainOpen then return end
@@ -2563,12 +3586,14 @@ local function Unload()
 	Alive = false
 	if SaveState.Auto and Dirty then SaveNow() end
 
-	Cfg.ESP, Cfg.Speed, Cfg.Jump, Cfg.Aim = false, false, false, false
-	Cfg.Fly, Cfg.Noclip, Cfg.InfJump = false, false, false
-	Cfg.Gravity, Cfg.Fullbright, Cfg.CamFOV = false, false, false
+	for K,V in pairs(Cfg) do
+		if type(V) == "boolean" then Cfg[K] = false end
+	end
 	ApplyMovement()
 	FlyStep()
 	WorldStep()
+	ExtraStep(0)
+	SetXray(false)
 	ESPDisableAll()
 
 	for _,C in ipairs(Conns) do
@@ -2604,6 +3629,7 @@ Bind(RunService.RenderStepped, function(dt)
 	FlyStep()
 	WorldStep()
 	ESPUpdate(dt)
+	ExtraStep(dt)
 
 	MainGrad.Rotation = (MainGrad.Rotation + dt * 60) % 360
 	BGSymbol.Rotation = (BGSymbol.Rotation + dt * 25) % 360
@@ -2631,6 +3657,7 @@ end)
 
 RefreshFOV()
 if Cfg.ESP then ESPEnableAll() end
+if Cfg.Xray then SetXray(true) end
 SetLang(CurLang)
 
 task.spawn(function()
